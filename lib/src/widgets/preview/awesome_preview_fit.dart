@@ -159,7 +159,7 @@ class PreviewFitWidget extends StatelessWidget {
         width: previewSize.width * scale,
         height: previewSize.height * scale,
         child: InteractiveViewer(
-          key: previewWidgetKey,
+          key: UniqueKey(),
           transformationController: transformController,
           scaleEnabled: false,
           constrained: false,
