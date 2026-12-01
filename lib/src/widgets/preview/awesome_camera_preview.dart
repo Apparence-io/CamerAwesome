@@ -7,6 +7,7 @@ import 'package:camerawesome/src/widgets/preview/awesome_preview_fit.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 enum CameraPreviewFit {
   fitWidth,
@@ -49,8 +50,29 @@ class AwesomeCameraPreview extends StatefulWidget {
   }
 }
 
-class AwesomeCameraPreviewState extends State<AwesomeCameraPreview> {
+class AwesomeCameraPreviewState extends State<AwesomeCameraPreview>
+    with WidgetsBindingObserver {
   PreviewSize? _previewSize;
+
+  // AJOUR PATCH: display rotation (0..3, Surface.ROTATION_*) used to turn the camera texture when the window
+  // is landscape. See AJOUR_PATCHES.md.
+  static const MethodChannel _displayChannel = MethodChannel('ajour/display');
+  int _displayRotation = 0;
+
+  Future<void> _loadDisplayRotation() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final rotation = await _displayChannel.invokeMethod<int>('rotation');
+      if (rotation != null && rotation != _displayRotation && mounted) {
+        setState(() => _displayRotation = rotation);
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeMetrics() {
+    _loadDisplayRotation();
+  }
 
   final List<Texture> _textures = [];
 
@@ -68,6 +90,8 @@ class AwesomeCameraPreviewState extends State<AwesomeCameraPreview> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadDisplayRotation();
     Future.wait([
       widget.state.previewSize(0),
       _loadTextures(),
@@ -137,6 +161,7 @@ class AwesomeCameraPreviewState extends State<AwesomeCameraPreview> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sensorConfigSubscription?.cancel();
     _aspectRatioSubscription?.cancel();
     super.dispose();
@@ -157,13 +182,24 @@ class AwesomeCameraPreviewState extends State<AwesomeCameraPreview> {
       color: Colors.black,
       child: LayoutBuilder(
         builder: (context, constraints) {
+          // AJOUR PATCH: camerawesome assumes a portrait window. The camera picture is upright for the device's
+          // natural orientation, so for any other display rotation (a landscape window on Android 16+ tablets,
+          // portrait upside down) it has to be turned by the opposite of the display rotation. The box it is
+          // drawn into always follows the window shape, so landscape windows get a landscape preview.
+          final quarterTurns =
+              Platform.isAndroid ? (-_displayRotation) % 4 : 0;
+          final landscapeWindow = Platform.isAndroid &&
+              constraints.maxWidth > constraints.maxHeight;
+          final effectivePreviewSize = landscapeWindow
+              ? PreviewSize(width: _previewSize!.height, height: _previewSize!.width)
+              : _previewSize!;
           return Stack(
             children: [
               Positioned.fill(
                 child: AnimatedPreviewFit(
                   alignment: widget.alignment,
                   previewFit: widget.previewFit,
-                  previewSize: _previewSize!,
+                  previewSize: effectivePreviewSize,
                   previewPadding: widget.padding,
                   constraints: constraints,
                   sensor: widget.state.sensorConfig.sensors.first,
@@ -196,9 +232,9 @@ class AwesomeCameraPreviewState extends State<AwesomeCameraPreview> {
                                 snapshot.data != AwesomeFilter.None
                             ? ColorFiltered(
                                 colorFilter: snapshot.data!.preview,
-                                child: _textures.first,
+                                child: _rotated(quarterTurns),
                               )
-                            : _textures.first;
+                            : _rotated(quarterTurns);
                       },
                     ),
                   ),
@@ -226,6 +262,11 @@ class AwesomeCameraPreviewState extends State<AwesomeCameraPreview> {
         },
       ),
     );
+  }
+
+  Widget _rotated(int quarterTurns) {
+    if (quarterTurns == 0) return _textures.first;
+    return RotatedBox(quarterTurns: quarterTurns, child: _textures.first);
   }
 
   List<Widget> _buildPreviewTextures() {
