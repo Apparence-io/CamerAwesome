@@ -182,15 +182,15 @@ class AwesomeCameraPreviewState extends State<AwesomeCameraPreview>
       color: Colors.black,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // AJOUR PATCH: camerawesome assumes a portrait window. The camera picture is upright for the device's
-          // natural orientation, so for any other display rotation (a landscape window on Android 16+ tablets,
-          // portrait upside down) it has to be turned by the opposite of the display rotation. The box it is
-          // drawn into always follows the window shape, so landscape windows get a landscape preview.
+          // AJOUR PATCH: camerawesome assumes the display is in the device's natural position. The camera picture
+          // (the texture) is a fixed-shape image that is upright for the natural orientation, so for any other
+          // display rotation (a landscape window on Android 16+ tablets, portrait upside down) it is turned by the
+          // opposite of the display rotation. The box it is drawn into follows the shape of the TURNED picture
+          // (swapped for an odd number of quarter turns), never the window shape, otherwise the picture is stretched.
+          // The preview's target rotation is pinned to ROTATION_0 natively so previewSize is always the natural shape.
           final quarterTurns =
               Platform.isAndroid ? (-_displayRotation) % 4 : 0;
-          final landscapeWindow = Platform.isAndroid &&
-              constraints.maxWidth > constraints.maxHeight;
-          final effectivePreviewSize = landscapeWindow
+          final effectivePreviewSize = quarterTurns.isOdd
               ? PreviewSize(width: _previewSize!.height, height: _previewSize!.width)
               : _previewSize!;
           return Stack(

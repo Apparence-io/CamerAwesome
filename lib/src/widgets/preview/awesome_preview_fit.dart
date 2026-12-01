@@ -149,24 +149,26 @@ class PreviewFitWidget extends StatelessWidget {
     final transformController = TransformationController()
       ..value = (Matrix4.identity()..scale(scale));
 
+    // AJOUR PATCH: the box has an explicit width (previewSize * scale) so [alignment] centres it. Stock camerawesome
+    // left the width open and relied on the app passing a horizontal [previewPadding] to centre the picture, which
+    // breaks as soon as the picture's shape differs from what the app assumed (landscape windows). [previewPadding]
+    // is intentionally not applied any more.
     return Align(
       alignment: alignment,
       child: SizedBox(
+        width: previewSize.width * scale,
         height: previewSize.height * scale,
-        child: Padding(
-          padding: previewPadding ?? EdgeInsets.zero,
-          child: InteractiveViewer(
-            key: previewWidgetKey,
-            transformationController: transformController,
-            scaleEnabled: false,
-            constrained: false,
-            panEnabled: false,
-            clipBehavior: Clip.antiAlias,
-            child: SizedBox(
-              width: previewSize.width,
-              height: previewSize.height,
-              child: child,
-            ),
+        child: InteractiveViewer(
+          key: previewWidgetKey,
+          transformationController: transformController,
+          scaleEnabled: false,
+          constrained: false,
+          panEnabled: false,
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            width: previewSize.width,
+            height: previewSize.height,
+            child: child,
           ),
         ),
       ),

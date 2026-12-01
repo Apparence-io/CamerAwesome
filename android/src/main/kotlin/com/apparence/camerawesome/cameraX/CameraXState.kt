@@ -132,9 +132,10 @@ data class CameraXState(
 
                 val preview = if (aspectRatio != null) {
                     Preview.Builder().setTargetAspectRatio(aspectRatio!!)
+                        .setTargetRotation(Surface.ROTATION_0)
                         .build()
                 } else {
-                    Preview.Builder().build()
+                    Preview.Builder().setTargetRotation(Surface.ROTATION_0).build()
                 }
 
                 useCaseGroupBuilder.addUseCase(preview)
@@ -201,9 +202,10 @@ data class CameraXState(
                     if (aspectRatio != null) {
                         Preview.Builder()
                             .setResolutionSelector(resolutionSelector)
+                            .setTargetRotation(Surface.ROTATION_0)
                             .build()
                     } else {
-                        Preview.Builder().build()
+                        Preview.Builder().setTargetRotation(Surface.ROTATION_0).build()
                     }
                 )
 
