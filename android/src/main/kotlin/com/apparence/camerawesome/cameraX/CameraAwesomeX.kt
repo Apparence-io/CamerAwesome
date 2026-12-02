@@ -45,6 +45,7 @@ import kotlinx.coroutines.*
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
@@ -108,6 +109,10 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
         }
     }
 
+    /**
+     * Blocks the calling thread until CameraX has started. Only [isMultiCamSupported] uses it,
+     * because its Pigeon method is synchronous. Everything else uses [withCameraProvider].
+     */
     private fun getCameraProvider(): ProcessCameraProvider {
         configureCameraXLogs()
         val future = ProcessCameraProvider.getInstance(
@@ -116,6 +121,42 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
         return future.get()
     }
 
+    /**
+     * Runs [block] on the main thread once CameraX has started, without blocking that thread
+     * while it starts, then replies to [callback] with what [block] returned, or with the error
+     * that starting CameraX or [block] threw.
+     *
+     * The first [ProcessCameraProvider.getInstance] in a process is what starts CameraX. That
+     * usually takes tens of milliseconds, but it can take seconds: on a device whose cameras
+     * don't match the camera features it declares, CameraX retries for about 6 s before giving
+     * up. Pigeon calls arrive on the main thread, so calling `get()` on the future there froze
+     * the app for that long and caused an ANR.
+     */
+    private fun <T> withCameraProvider(
+        callback: (Result<T>) -> Unit,
+        block: (ProcessCameraProvider) -> T,
+    ) {
+        val context = activity!!
+        configureCameraXLogs()
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            val result = try {
+                Result.success(block(future.get()))
+            } catch (e: ExecutionException) {
+                Result.failure(e.cause ?: e)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            callback(result)
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    /**
+     * Incremented by [setupCamera] and [stop]. A setup that is still waiting for CameraX to
+     * start compares it when CameraX is ready, so it doesn't open the camera after a [stop] or
+     * a newer [setupCamera] call.
+     */
+    private var setupGeneration = 0
 
     @SuppressLint("RestrictedApi")
     override fun setupCamera(
@@ -142,41 +183,44 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
             activity!!.stopService(Intent(activity!!, PlayerService::class.java))
         }
 
-        val cameraProvider = getCameraProvider()
+        val generation = ++setupGeneration
+        withCameraProvider(callback) { cameraProvider ->
+            // stop(), or another setupCamera(), was called while CameraX was starting.
+            if (generation != setupGeneration) return@withCameraProvider false
 
-        val mode = CaptureModes.valueOf(captureMode)
-        cameraState = CameraXState(cameraProvider = cameraProvider,
-            textureEntries = sensors.mapIndexed { index: Int, pigeonSensor: PigeonSensor ->
-                (pigeonSensor.deviceId
-                    ?: index.toString()) to textureRegistry!!.createSurfaceTexture()
-            }.toMap(),
-            sensors = sensors,
-            mirrorFrontCamera = mirrorFrontCamera,
-            currentCaptureMode = mode,
-            enableImageStream = enableImageStream,
-            videoOptions = videoOptions?.android,
-            videoRecordingQuality = videoOptions?.quality,
-            onStreamReady = { state -> state.updateLifecycle(activity!!) }).apply {
-            this.updateAspectRatio(aspectRatio)
-            this.flashMode = FlashMode.valueOf(flashMode)
-            this.enableAudioRecording = videoOptions?.enableAudio ?: true
-        }
-        this.exifPreferences = exifPreferences
-        orientationStreamListener =
-            OrientationStreamListener(activity!!, listOf(sensorOrientationListener, cameraState))
-        imageStreamChannel.setStreamHandler(cameraState)
-        if (mode != CaptureModes.ANALYSIS_ONLY) {
-            cameraState.updateLifecycle(activity!!)
-            // Zoom should be set after updateLifeCycle
-            if (zoom > 0) {
-                // TODO Find a better way to set initial zoom than using a postDelayed
-                Handler(Looper.getMainLooper()).postDelayed({
-                    cameraState.setZoom(zoom.toFloat())
-                }, 200)
+            val mode = CaptureModes.valueOf(captureMode)
+            cameraState = CameraXState(cameraProvider = cameraProvider,
+                textureEntries = sensors.mapIndexed { index: Int, pigeonSensor: PigeonSensor ->
+                    (pigeonSensor.deviceId
+                        ?: index.toString()) to textureRegistry!!.createSurfaceTexture()
+                }.toMap(),
+                sensors = sensors,
+                mirrorFrontCamera = mirrorFrontCamera,
+                currentCaptureMode = mode,
+                enableImageStream = enableImageStream,
+                videoOptions = videoOptions?.android,
+                videoRecordingQuality = videoOptions?.quality,
+                onStreamReady = { state -> state.updateLifecycle(activity!!) }).apply {
+                this.updateAspectRatio(aspectRatio)
+                this.flashMode = FlashMode.valueOf(flashMode)
+                this.enableAudioRecording = videoOptions?.enableAudio ?: true
             }
+            this.exifPreferences = exifPreferences
+            orientationStreamListener =
+                OrientationStreamListener(activity!!, listOf(sensorOrientationListener, cameraState))
+            imageStreamChannel.setStreamHandler(cameraState)
+            if (mode != CaptureModes.ANALYSIS_ONLY) {
+                cameraState.updateLifecycle(activity!!)
+                // Zoom should be set after updateLifeCycle
+                if (zoom > 0) {
+                    // TODO Find a better way to set initial zoom than using a postDelayed
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        cameraState.setZoom(zoom.toFloat())
+                    }, 200)
+                }
+            }
+            true
         }
-
-        callback(Result.success(true))
     }
 
     override fun checkPermissions(permissions: List<String>): List<String> {
@@ -250,16 +294,11 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
             if (sensor == PigeonSensorPosition.BACK) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val cameraProvider = ProcessCameraProvider.getInstance(
-                activity!!
-            ).get()
-            callback(
-                Result.success(
-                    CameraCapabilities.getCameraLevel(
-                        cameraSelector, cameraProvider
-                    ) == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3
-                )
-            )
+            withCameraProvider(callback) { cameraProvider ->
+                CameraCapabilities.getCameraLevel(
+                    cameraSelector, cameraProvider
+                ) == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3
+            }
         } else {
             callback(Result.success(false))
         }
@@ -573,8 +612,11 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
     }
 
     override fun stop(): Boolean {
+        // Cancels a setupCamera() that is still waiting for CameraX to start.
+        setupGeneration++
         orientationStreamListener?.stop()
-        cameraState.stop()
+        // Not initialized yet if the first setupCamera() hasn't finished.
+        if (::cameraState.isInitialized) cameraState.stop()
         return true
     }
 
@@ -707,6 +749,8 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware {
     }
 
 
+    // Synchronous in Pigeon, so this still blocks the main thread if CameraX hasn't finished
+    // starting yet: before the first setupCamera() in the process, or while it is waiting.
     @SuppressLint("RestrictedApi")
     @ExperimentalCamera2Interop
     override fun isMultiCamSupported(): Boolean {
