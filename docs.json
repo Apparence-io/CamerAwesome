@@ -9,6 +9,7 @@
       "Getting Started",
       [
         ["Installing", "/getting_started/installing"],
+        ["Handling permissions", "/getting_started/permissions"],
         ["Using the built-in UI ", "/getting_started/awesome-ui"],
         ["Creating your own UI", "/getting_started/custom-ui"],
         ["Multiple cameras at once (🚧 BETA)", "/getting_started/multicam"]

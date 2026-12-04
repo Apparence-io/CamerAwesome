@@ -201,6 +201,9 @@ java.lang.IncompatibleClassChangeError: Found interface com.google.android.gms.l
 import 'package:camerawesome/camerawesome_plugin.dart';
 ```
 
+> To react when the user denies camera access (and open the platform settings),
+> see [Handling permissions](https://docs.page/Apparence-io/camera_awesome/getting_started/permissions).
+
 ---
 
 ## 👌 Awesome built-in interface
