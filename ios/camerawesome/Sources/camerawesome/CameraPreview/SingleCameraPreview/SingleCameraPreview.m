@@ -174,56 +174,33 @@
 
 /// Set camera preview size
 - (void)setCameraPreset:(CGSize)currentPreviewSize {
-  CGSize targetSize = currentPreviewSize;
-
-  // Determine the target size based on the current mode and settings
+  NSString *presetSelected;
   if (_captureMode == Video || _videoController.isRecording) {
-      // If recording video, prioritize the recording quality setting
-      // TODO: Need a way to get the CGSize from the _recordingQuality enum or _videoOptions
-      // For now, let's assume a helper function or default high quality if direct mapping isn't obvious.
-      // Placeholder: If video options exist, try to use them, otherwise fall back.
-      // If no direct mapping, maybe use the highest available preset suitable for video?
-      // Or just pass CGSizeZero to let selectVideoCapturePreset pick the best for video?
-      // For now, let's pass CGSizeZero to select the best default for video capture.
-      if (_videoOptions != nil) {
-         // Hypothetical: Get size from VideoOptions quality. Needs actual implementation.
-         // targetSize = [CameraQualities sizeFromQuality:_recordingQuality];
-         // If no direct mapping, maybe use the highest available preset suitable for video?
-         // Or just pass CGSizeZero to let selectVideoCapturePreset pick the best for video?
-         // For now, let's pass CGSizeZero to select the best default for video capture.
-         targetSize = CGSizeZero; 
-      } else if (!CGSizeEqualToSize(currentPreviewSize, CGSizeZero)){
-         // Use provided size if valid and no video options
-         targetSize = currentPreviewSize;
-      } else {
-         // Fallback to best quality if no specific size or options given
-         targetSize = CGSizeZero;
-      }
-  } else if (_imageStreamController.streamImages) {
+    // Video: the session runs at the requested recording quality. The video
+    // writer never records larger than the session (see VideoController
+    // getBestVideoSizeAccordingQuality:), so anything lower here silently
+    // downgrades the recorded file — it used to always end up in 720p.
+    presetSelected = [CameraQualities selectVideoCapturePresetForQuality:_recordingQuality session:_captureSession];
+  } else {
+    CGSize targetSize = currentPreviewSize;
+    if (_imageStreamController.streamImages) {
       // If only streaming (not recording), force 720p for potential stability (based on commit history)
       targetSize = CGSizeMake(720, 1280);
-  } else if (CGSizeEqualToSize(currentPreviewSize, CGSizeZero)) {
-      // If neither recording nor streaming, and no size provided, use best quality
-      targetSize = CGSizeZero;
-  } 
-  // else: Use the non-zero currentPreviewSize passed in.
-
-  NSString *presetSelected;
-  if (!CGSizeEqualToSize(CGSizeZero, targetSize)) {
-    // Try to get the quality requested based on the determined target size
-    presetSelected = [CameraQualities selectVideoCapturePreset:targetSize session:_captureSession device:_captureDevice];
-  } else {
-    // Compute the best quality supported by the camera device if targetSize is Zero
-    presetSelected = [CameraQualities selectVideoCapturePreset:_captureSession device:_captureDevice];
+    }
+    if (!CGSizeEqualToSize(CGSizeZero, targetSize)) {
+      // Try to get the quality requested based on the determined target size
+      presetSelected = [CameraQualities selectVideoCapturePreset:targetSize session:_captureSession device:_captureDevice];
+    } else {
+      // Compute the best quality supported by the camera device if targetSize is Zero
+      presetSelected = [CameraQualities selectVideoCapturePreset:_captureSession device:_captureDevice];
+    }
   }
 
   // Check if the preset needs to be changed
   if (![_captureSession.sessionPreset isEqualToString:presetSelected]) {
-      [_captureSession setSessionPreset:presetSelected];
-      _currentPreset = presetSelected;
-  } else {
-      _currentPreset = _captureSession.sessionPreset;
+    [_captureSession setSessionPreset:presetSelected];
   }
+  _currentPreset = presetSelected;
 
   // Use the corrected method name
   _currentPreviewSize = [CameraQualities getSizeForPreset:_currentPreset];
