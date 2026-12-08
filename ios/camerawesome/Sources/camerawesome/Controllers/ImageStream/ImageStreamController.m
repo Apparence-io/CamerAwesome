@@ -6,15 +6,29 @@
 //
 
 #import "ImageStreamController.h"
+#import <Accelerate/Accelerate.h>
 
-@implementation ImageStreamController
+@interface ImageStreamController ()
+/// YES while a frame is being downscaled on [_scalingQueue].
+@property(atomic) BOOL isScaling;
+@end
+
+@implementation ImageStreamController {
+  dispatch_queue_t _scalingQueue;
+}
 
 NSInteger const MaxPendingProcessedImage = 4;
+/// Analysis frames are capped to this size on their shorter side. The capture
+/// session can run in 1080p / 4K when recording video: a raw 4K BGRA frame
+/// weighs 33MB, far too much to push through the Flutter channel several
+/// times a second.
+size_t const MaxAnalysisShortSide = 720;
 
 - (instancetype)initWithStreamImages:(bool)streamImages {
   self = [super init];
   _streamImages = streamImages;
   _processingImage = 0;
+  _scalingQueue = dispatch_queue_create("camerawesome.image_stream.scaling", DISPATCH_QUEUE_SERIAL);
   return self;
 }
 
@@ -23,17 +37,45 @@ NSInteger const MaxPendingProcessedImage = 4;
   if (_imageStreamEventSink == nil) {
     return;
   }
-  
+
   bool shouldFPSGuard = [self fpsGuard];
   bool shouldOverflowCrashingGuard = [self overflowCrashingGuard];
-  
+
   if (shouldFPSGuard || shouldOverflowCrashingGuard) {
     return;
   }
-  
-  _processingImage++;
-  
+
   CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+  if (pixelBuffer == NULL) {
+    return;
+  }
+
+  if ([self shouldDownscale:pixelBuffer]) {
+    // Downscale away from the capture queue: this queue also feeds the video
+    // writer, and blocking it makes the session drop recorded frames. Only one
+    // frame at a time, so we never hold more than one capture buffer.
+    if (self.isScaling) {
+      return;
+    }
+    self.isScaling = YES;
+    _processingImage++;
+    NSString *rotation = [self getInputImageOrientation:orientation];
+    CVPixelBufferRetain(pixelBuffer);
+    dispatch_async(_scalingQueue, ^{
+      NSDictionary *imageBuffer = [self downscaledImageBufferFrom:pixelBuffer rotation:rotation];
+      CVPixelBufferRelease(pixelBuffer);
+      self.isScaling = NO;
+      if (imageBuffer == nil) {
+        [self receivedImageFromStream];
+        return;
+      }
+      [self emitImageBuffer:imageBuffer];
+    });
+    return;
+  }
+
+  _processingImage++;
+
   CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
   
   size_t imageWidth = CVPixelBufferGetWidth(pixelBuffer);
@@ -87,11 +129,80 @@ NSInteger const MaxPendingProcessedImage = 4;
     @"planes": planes,
     @"rotation": [self getInputImageOrientation:orientation]
   };
-  
+
+  [self emitImageBuffer:imageBuffer];
+}
+
+/// Only packed BGRA frames larger than [MaxAnalysisShortSide] are downscaled.
+- (BOOL)shouldDownscale:(CVPixelBufferRef)pixelBuffer {
+  if (CVPixelBufferIsPlanar(pixelBuffer) || CVPixelBufferGetPixelFormatType(pixelBuffer) != kCVPixelFormatType_32BGRA) {
+    return NO;
+  }
+  size_t shortSide = MIN(CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer));
+  return shortSide > MaxAnalysisShortSide;
+}
+
+/// Builds the image map sent to Flutter from a copy of [pixelBuffer] scaled
+/// down to [MaxAnalysisShortSide], keeping its aspect ratio.
+- (nullable NSDictionary *)downscaledImageBufferFrom:(CVPixelBufferRef)pixelBuffer rotation:(NSString *)rotation {
+  if (CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+    return nil;
+  }
+  size_t sourceWidth = CVPixelBufferGetWidth(pixelBuffer);
+  size_t sourceHeight = CVPixelBufferGetHeight(pixelBuffer);
+  double scale = (double)MaxAnalysisShortSide / (double)MIN(sourceWidth, sourceHeight);
+  size_t width = MAX((size_t)1, (size_t)lround(sourceWidth * scale));
+  size_t height = MAX((size_t)1, (size_t)lround(sourceHeight * scale));
+  size_t bytesPerRow = width * 4;
+  NSMutableData *bytes = [NSMutableData dataWithLength:bytesPerRow * height];
+
+  vImage_Buffer source = {
+    .data = CVPixelBufferGetBaseAddress(pixelBuffer),
+    .height = sourceHeight,
+    .width = sourceWidth,
+    .rowBytes = CVPixelBufferGetBytesPerRow(pixelBuffer),
+  };
+  vImage_Buffer destination = {
+    .data = bytes.mutableBytes,
+    .height = height,
+    .width = width,
+    .rowBytes = bytesPerRow,
+  };
+  // Channel order doesn't matter for scaling, so the ARGB variant fits BGRA.
+  vImage_Error scaleError = vImageScale_ARGB8888(&source, &destination, NULL, kvImageNoFlags);
+  CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+  if (scaleError != kvImageNoError) {
+    NSLog(@"[camerawesome] analysis frame downscale failed: %ld", (long)scaleError);
+    return nil;
+  }
+
+  return @{
+    @"width": @(width),
+    @"height": @(height),
+    @"format": @"bgra8888",
+    @"planes": @[@{
+      @"bytesPerRow": @(bytesPerRow),
+      @"width": @(width),
+      @"height": @(height),
+      @"bytes": [FlutterStandardTypedData typedDataWithBytes:bytes],
+    }],
+    @"rotation": rotation
+  };
+}
+
+- (void)emitImageBuffer:(NSDictionary *)imageBuffer {
   dispatch_async(dispatch_get_main_queue(), ^{
-    self->_imageStreamEventSink(imageBuffer);
+    // Guard against teardown races: when the host (Flutter side) tears
+    // down the EventChannel mid-stream, `_imageStreamEventSink` is
+    // nilled by `onCancelWithArguments:` while frames already queued
+    // on the main queue are still in flight. Calling a nil block
+    // crashes with EXC_BAD_ACCESS — drop the frame instead.
+    FlutterEventSink __strong sink = self->_imageStreamEventSink;
+    if (sink != nil) {
+      sink(imageBuffer);
+    }
   });
-  
+
 }
 
 - (NSString *)getInputImageOrientation:(UIDeviceOrientation)orientation {

@@ -25,16 +25,42 @@
   return [self computeBestPresetWithSession:session device:device];
 }
 
++ (AVCaptureSessionPreset)selectVideoCapturePresetForQuality:(VideoRecordingQuality)quality session:(AVCaptureSession *)session {
+  NSArray<AVCaptureSessionPreset> *candidates;
+  switch (quality) {
+    case VideoRecordingQualityUhd:
+    case VideoRecordingQualityHighest:
+      candidates = @[AVCaptureSessionPreset3840x2160, AVCaptureSessionPreset1920x1080, AVCaptureSessionPreset1280x720];
+      break;
+    case VideoRecordingQualityFhd:
+      candidates = @[AVCaptureSessionPreset1920x1080, AVCaptureSessionPreset1280x720];
+      break;
+    case VideoRecordingQualityHd:
+    case VideoRecordingQualitySd:
+    case VideoRecordingQualityLowest:
+      // sd / lowest are written at 960x540 by the video writer, which scales
+      // down from the 720p session.
+      candidates = @[AVCaptureSessionPreset1280x720];
+      break;
+  }
+  for (AVCaptureSessionPreset candidate in candidates) {
+    if ([session canSetSessionPreset:candidate]) {
+      return candidate;
+    }
+  }
+  return AVCaptureSessionPreset1280x720;
+}
+
 + (CGSize)getSizeForPreset:(NSString *)preset {
-  if (preset == AVCaptureSessionPreset3840x2160) {
+  if ([preset isEqualToString:AVCaptureSessionPreset3840x2160]) {
     return CGSizeMake(3840, 2160);
-  } else if (preset == AVCaptureSessionPreset1920x1080) {
+  } else if ([preset isEqualToString:AVCaptureSessionPreset1920x1080]) {
     return CGSizeMake(1920, 1080);
-  } else if (preset == AVCaptureSessionPreset1280x720) {
+  } else if ([preset isEqualToString:AVCaptureSessionPreset1280x720]) {
     return CGSizeMake(1280, 720);
-  } else if (preset == AVCaptureSessionPreset640x480) {
+  } else if ([preset isEqualToString:AVCaptureSessionPreset640x480]) {
     return CGSizeMake(640, 480);
-  } else if (preset == AVCaptureSessionPreset352x288) {
+  } else if ([preset isEqualToString:AVCaptureSessionPreset352x288]) {
     return CGSizeMake(352, 288);
   } else {
     // Default to HD

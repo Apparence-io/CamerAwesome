@@ -14,6 +14,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (AVCaptureSessionPreset)selectVideoCapturePreset:(CGSize)size session:(AVCaptureSession *)session device:(AVCaptureDevice *)device;
 + (AVCaptureSessionPreset)selectVideoCapturePreset:(AVCaptureSession *)session device:(AVCaptureDevice *)device;
+/// Session preset matching the requested recording [quality], falling back to
+/// the next lower resolution the current session input supports (e.g. a front
+/// camera without 4K records in 1080p).
++ (AVCaptureSessionPreset)selectVideoCapturePresetForQuality:(VideoRecordingQuality)quality session:(AVCaptureSession *)session;
 + (CGSize)getSizeForPreset:(NSString *)preset;
 + (NSArray *)captureFormatsForDevice:(AVCaptureDevice *)device;
 
