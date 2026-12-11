@@ -1,0 +1,77 @@
+# Handling camera permissions
+
+CamerAwesome requests the permissions it needs when the camera starts: camera access, plus microphone access when the initial capture mode is video. The platform setup itself is described in [Installing](/getting_started/installing).
+
+This page covers what to do when a user says **no**.
+
+## Reacting to the permission result
+
+Pass `onPermissionsResult` to any `CameraAwesomeBuilder` constructor:
+
+```dart
+CameraAwesomeBuilder.awesome(
+  saveConfig: SaveConfig.photo(),
+  onPermissionsResult: (granted) {
+    if (!granted) {
+      // Show your own explanation instead of leaving an empty preview.
+    }
+  },
+)
+```
+
+The callback receives `true` when all permissions required for the selected capture mode were granted. It is available on `awesome`, `custom`, `previewOnly`, and `analysisOnly`.
+
+## The OS will not ask again
+
+After a denial, both platforms stop prompting:
+
+- **iOS** – once camera access is denied, the system dialog never appears again. The user has to change it in Settings.
+- **Android** – after the user picks *Don't ask again*, `requestPermissions` returns a denial immediately on subsequent attempts.
+
+CamerAwesome does not open the platform settings screen on your behalf: that is an app-level decision. A common approach is to use the [`app_settings`](https://pub.dev/packages/app_settings) package from your app and ask the user to enable access there:
+
+```dart
+import 'package:app_settings/app_settings.dart';
+
+void showPermissionDeniedDialog(BuildContext context) {
+  showDialog(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Camera access is off'),
+      content: const Text(
+        'Enable camera access in Settings to take photos and videos.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.of(context).pop();
+            AppSettings.openAppSettings(type: AppSettingsType.settings);
+          },
+          child: const Text('Open settings'),
+        ),
+      ],
+    ),
+  );
+}
+```
+
+Then call it from the callback:
+
+```dart
+CameraAwesomeBuilder.awesome(
+  saveConfig: SaveConfig.photo(),
+  onPermissionsResult: (granted) {
+    if (!granted) {
+      showPermissionDeniedDialog(context);
+    }
+  },
+)
+```
+
+`app_settings` is an app dependency, not a CamerAwesome dependency. Add it with `flutter pub add app_settings`.
+
+## Platform notes
+
+- On **Android**, the callback is also emitted by the permission result stream while the camera is preparing. On **iOS**, it is called after the permission check completes.
+- Microphone permission is only requested when the initial capture mode is video.
+- If you enable GPS EXIF data and the location permission is denied, CamerAwesome turns `saveGPSLocation` off automatically.
